@@ -1,0 +1,59 @@
+version: '3.8'
+
+# Cloudflare Tunnel Deployment
+# No exposed ports - all traffic goes through Cloudflare Tunnel
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: golf-backend
+    restart: unless-stopped
+    # No ports exposed - only accessible internally
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - DATABASE_URL=file:/app/data/golf.db
+    volumes:
+      - golf-data:/app/data
+    networks:
+      - golf-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3001/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: golf-frontend
+    restart: unless-stopped
+    # No ports exposed - only accessible internally via cloudflared
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - golf-network
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: golf-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - frontend
+    networks:
+      - golf-network
+    # No port mappings needed - tunnel connects outbound to Cloudflare
+
+volumes:
+  golf-data:
+    driver: local
+
+networks:
+  golf-network:
+    driver: bridge
